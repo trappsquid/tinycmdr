@@ -1,0 +1,204 @@
+#!/bin/sh
+# tinycmdr - the door on Linux and macOS. On PATH (the installer puts it there):
+#     tinycmdr                     the PAGE (no arguments; opens in your browser), and
+#                                  the chat lanes when this box has any
+#     tinycmdr cli                 the console alone: the session, no page
+#     tinycmdr --app               the full-screen session alone, no page
+#     tinycmdr status | doctor | model | logs | restart | token | help
+#     tinycmdr --no-web            the same as bare, without the page for this run
+# No arguments means the page: the page is the default door, and a terminal session is
+# the deliberate choice (`tinycmdr cli`). Until 2026-10-04 this shim added `--app` for the
+# bare case, so the app and the page opened at once. The bot keeps
+# starting the way it always has (systemd/launchd run tinycmdr.py itself, never this shim).
+#
+# A shim, not a second build: it runs tinycmdr.py from the folder it RESOLVES to, so a
+# symlink in /usr/local/bin finds the install rather than the bin directory.
+set -eu
+
+SELF="$0"
+while [ -L "$SELF" ]; do
+    LINK="$(readlink "$SELF")"
+    case "$LINK" in
+        /*) SELF="$LINK" ;;
+        *) SELF="$(dirname "$SELF")/$LINK" ;;
+    esac
+done
+HERE="$(cd "$(dirname "$SELF")" && pwd)"
+case "$(uname -s 2>/dev/null)" in
+    *MINGW*|*MSYS*|*CYGWIN*)
+        if command -v cygpath >/dev/null 2>&1; then
+            HERE="$(cygpath -w "$HERE")"
+        fi
+        ;;
+esac
+
+# A candidate has to RUN and be new enough. The harness needs 3.10 (tomllib, the
+# `X | Y` type spelling), and a macOS box's /usr/bin/python3 is 3.9: the old probe only
+# asked whether it could `import sys`, so the shim picked 3.9 and the user got a syntax
+# error from inside tinycmdr.py instead of a sentence naming the requirement.
+OLD_PY=""
+_py_ok() {
+    "$1" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)' \
+        >/dev/null 2>&1
+}
+_note_old() {
+    _v="$("$1" -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null)" || _v="?"
+    OLD_PY="${OLD_PY}${OLD_PY:+, }$1 ($_v)"
+}
+PY="${TINYCMDR_PYTHON:-}"
+if [ -n "$PY" ] && ! _py_ok "$PY"; then
+    # An explicit choice is still checked: a 3.9 named by hand cannot run this build, and
+    # the sentence that says so is worth more than the SyntaxError it would produce.
+    _note_old "$PY"
+    echo "tinycmdr: needs Python 3.10 or newer; TINYCMDR_PYTHON is $OLD_PY" >&2
+    exit 127
+fi
+if [ -z "$PY" ]; then
+    # A candidate is only a python if it can RUN: on a host with the Windows Store
+    # app-alias shim, /usr/bin/python3 exists and prints an advert instead.
+    for c in "$HERE/venv/bin/python" "$HERE/.python/bin/python3" \
+             /usr/bin/python3 /usr/local/bin/python3; do
+        if [ -x "$c" ]; then
+            if _py_ok "$c"; then PY="$c"; break; fi
+            _note_old "$c"
+        fi
+    done
+fi
+if [ -z "$PY" ]; then
+    for c in python3 python; do
+        if command -v "$c" >/dev/null 2>&1; then
+            if _py_ok "$c"; then PY="$(command -v "$c")"; break; fi
+            _note_old "$c"
+        fi
+    done
+fi
+if [ -z "$PY" ]; then
+    if [ -n "$OLD_PY" ]; then
+        echo "tinycmdr: needs Python 3.10 or newer; found $OLD_PY. Set TINYCMDR_PYTHON to a 3.10+ interpreter" >&2
+    else
+        echo "tinycmdr: no python found - set TINYCMDR_PYTHON to an interpreter" >&2
+    fi
+    exit 127
+fi
+
+# THE RULE: every user, on every released version, types `tinycmdr update` and it works. An
+# old install's own updater may predate the release package (1.0.46-1.0.48 shelled out to
+# `git pull`, which refused on their own dirty checkout), so when the local code cannot do
+# the job this shim fetches the published updater and lets IT do the whole thing. The
+# probe is a marker, not a version compare: what matters is whether this copy has the
+# packaged updater at all.
+# The probe is a CAPABILITY marker, not a verb name: measured against a real 1.0.44 payload
+# (2026-10-03), that version HAS an `update` verb - one that shells out to `git pull`, which
+# dead-ends on the dirty checkout its own installer leaves behind - and has no
+# `releases/latest/download` anywhere in it. So the question is "can this copy fetch a
+# release package at all", and only the packaged updater can.
+if [ "${1:-}" = "update" ] && ! grep -q "releases/latest/download" "$HERE/tinycmdr.py" 2>/dev/null; then
+    V="$(grep -m1 '^VERSION' "$HERE/tinycmdr.py" 2>/dev/null | sed 's/.*"\(.*\)".*/\1/')"
+    echo "tinycmdr: this install (${V:-unknown version}) predates the packaged updater - using the published one"
+    # The download is CHECKED before it runs. This shim used to fetch update.sh and run
+    # it with no check at all: whoever could answer the URL - a proxy, a hijacked DNS
+    # entry, a mirror - ran code as the operator (audit 2026-12-06, 2.8). The rules are
+    # the packaged updater's own (update.sh, and the in-app verb): the digest always, the
+    # release signature when this install has a key, and a refusal that prints the manual
+    # command when either cannot be established.
+    BASE="${TINYCMDR_UPDATE_URL:-https://github.com/trappsquid/tinycmdr/releases/latest/download}"
+    WORK="$(mktemp -d "${TMPDIR:-/tmp}/tinycmdr-update.XXXXXX")" || exit 1
+    trap 'rm -rf "$WORK"' EXIT HUP INT TERM
+    _fetch() {  # <url> <dest>
+        if command -v curl >/dev/null 2>&1; then
+            curl -fsSL "$1" -o "$2"
+        else
+            wget -q "$1" -O "$2"
+        fi
+    }
+    _sha256() {  # <file>
+        if command -v sha256sum >/dev/null 2>&1; then
+            sha256sum "$1" | awk '{print $1}'
+        elif command -v shasum >/dev/null 2>&1; then
+            shasum -a 256 "$1" | awk '{print $1}'
+        elif command -v openssl >/dev/null 2>&1; then
+            openssl dgst -sha256 "$1" | sed 's/.*= //'
+        fi
+    }
+    _manual() {  # <why>: refuse, and print the command that does the job by hand
+        echo "tinycmdr: $*" >&2
+        echo "        nothing was run. Update by hand instead:" >&2
+        echo "          curl -fsSL $BASE/install.sh -o /tmp/tinycmdr-install.sh && sh /tmp/tinycmdr-install.sh" >&2
+        echo "        or download the archive from https://github.com/trappsquid/tinycmdr/releases/latest" >&2
+        echo "        and unpack it over this folder." >&2
+    }
+    if ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
+        _manual "neither curl nor wget is available to update with."
+        exit 1
+    fi
+    _fetch "$BASE/update.sh" "$WORK/update.sh" \
+        || { _manual "could not fetch the updater."; exit 1; }
+    _fetch "$BASE/SHA256SUMS" "$WORK/SHA256SUMS" \
+        || { _manual "could not fetch SHA256SUMS, so the download cannot be checked."; exit 1; }
+    # The FILENAME field, so both sha256sum spellings match ("<hash>  update.sh" and
+    # "<hash> *update.sh"), the way update.sh matches it.
+    WANT="$(awk -v a="update.sh" '$2 == a || $2 == "*" a {print $1}' "$WORK/SHA256SUMS")"
+    GOT="$(_sha256 "$WORK/update.sh" || true)"
+    if [ -z "$WANT" ] || [ -z "$GOT" ] || [ "$WANT" != "$GOT" ]; then
+        _manual "the downloaded updater does not match the published SHA256SUMS."
+        exit 1
+    fi
+    PUB=""
+    if [ -f "$HERE/config.json" ]; then
+        PUB="$("$PY" -c 'import json,sys
+try:
+    d=json.load(open(sys.argv[1], encoding="utf-8"))
+    print(str((d.get("agent") or {}).get("release_pubkey") or "").strip())
+except Exception:
+    sys.exit(2)' "$HERE/config.json" 2>/dev/null)" || {
+            _manual "config.json could not be read, so the release key cannot be checked."
+            exit 1; }
+    fi
+    if [ -z "$PUB" ] && [ -f "$HERE/release-pubkey.pub" ]; then
+        PUB="$(cat "$HERE/release-pubkey.pub" 2>/dev/null || true)"
+    fi
+    if [ -n "$PUB" ]; then
+        if [ -f "$PUB" ]; then
+            PUB="$(cat "$PUB" 2>/dev/null || true)"
+        fi
+        case "$PUB" in
+            ssh-*|ecdsa-*|sk-*) ;;
+            *) _manual "the release key does not look like an SSH public key."
+               exit 1 ;;
+        esac
+        # A keyed install with no verifier, no signature or a bad one refuses: the
+        # digest proves the transfer, not who wrote the release, so it is not a
+        # substitute once this box has a key to check against.
+        command -v ssh-keygen >/dev/null 2>&1 || {
+            _manual "a release key is configured, but ssh-keygen is not available, so the release signature cannot be checked."
+            exit 1; }
+        _fetch "$BASE/SHA256SUMS.sig" "$WORK/SHA256SUMS.sig" || {
+            _manual "a release key is configured, but SHA256SUMS.sig could not be fetched."
+            exit 1; }
+        printf 'tinycmdr-release %s\n' "$PUB" > "$WORK/allowed_signers"
+        ssh-keygen -Y verify -f "$WORK/allowed_signers" -I tinycmdr-release \
+            -n tinycmdr-release -s "$WORK/SHA256SUMS.sig" < "$WORK/SHA256SUMS" \
+            >/dev/null 2>&1 || {
+            _manual "the release signature did not verify against the release key."
+            exit 1; }
+        echo "tinycmdr: the release signature verified"
+    else
+        echo "tinycmdr: no release key on this install - checking the SHA-256 only"
+    fi
+    RC=0
+    # `sh "$WORK/update.sh"` failing used to exit the script AT this line under set -e
+    # (rc 1, the temp tree left behind): the code after it - `RC=$?` and the cleanup -
+    # was unreachable exactly when it was needed.
+    sh "$WORK/update.sh" "$HERE" || RC=$?
+    exit "$RC"
+fi
+
+# Nothing is added for the bare case: the build's no-argument start is the page.
+# Run it as an IMPORT, not as a script. A script is compiled on every start (this build
+# is ~54k lines; measured 2026-12-07 on a staged install: 0.28s direct against 0.10s from
+# the bytecode cache), while an imported module is served from __pycache__ after its
+# first run. The install path is in the argument list on purpose: `tinycmdr proc` and
+# where.py find a process by the folder (or the .py name) in its command line, and a bare
+# `-m tinycmdr` shows neither. sys.argv is rebuilt to the shape the direct run had.
+LAUNCH='import runpy, sys; sys.path.insert(0, sys.argv[1]); sys.argv = sys.argv[2:]; runpy.run_module("tinycmdr", run_name="__main__")'
+exec "$PY" -c "$LAUNCH" "$HERE" "$HERE/tinycmdr.py" "$@"
