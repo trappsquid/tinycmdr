@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>tinycmdr — an autonomous ops agent for cloud and self-hosted models</title>
-<meta name="description" content="tinycmdr is an autonomous ops agent for cloud reasoning and self-hosted LLMs: one Python file, signed releases, any OpenAI-compatible endpoint (DeepSeek, Qwen, GLM, Kimi, OpenAI, llama.cpp, vLLM, SGLang, Ollama). Windows, Linux and macOS.">
+<meta name="description" content="tinycmdr is an autonomous ops agent with a tiny CI-ratcheted fixed prompt (~2.3K system / ~7.0K all 21 tools / ~5.1K disclosing) vs 15–30K framework boilerplate. One Python file, signed releases, any OpenAI-compatible cloud or local endpoint.">
 <link rel="canonical" href="https://trappsquid.github.io/tinycmdr/">
 <meta property="og:type" content="website">
 <meta property="og:title" content="tinycmdr — an autonomous ops agent for cloud and self-hosted models">
-<meta property="og:description" content="One Python file, signed releases, built-in browser Page, CLI, Mattermost/Telegram, any OpenAI-compatible endpoint. Stable KV-cache prefix and mid-run tool-result deltas.">
+<meta property="og:description" content="One Python file, ~2.3K-token system prompt (~7.0K all 21 tools / ~5.1K disclosing), signed releases, built-in browser Page, CLI, Mattermost/Telegram, and stable KV prefix caching.">
 <meta property="og:url" content="https://trappsquid.github.io/tinycmdr/">
 <style>
   :root { color-scheme: light dark; --fg:#1b1f24; --muted:#59636e; --line:#d8dee4; --bg:#fff; --code:#f6f8fa; }
@@ -42,18 +42,18 @@
 <main>
   <h1>tinycmdr</h1>
   <p class="tagline">An autonomous ops agent for cloud and self-hosted models.</p>
-  <p class="meta">One Python file · one import at startup (six installable) · any OpenAI-compatible endpoint —
-     DeepSeek, Qwen, GLM, Kimi, OpenAI, llama.cpp, vLLM, SGLang, or Ollama.</p>
+  <p class="meta">One Python file · ~2.3K-token system prompt (~7.0K with all 21 tools, ~5.1K disclosing, ~5.7 chars/tool at 80 tools) · any OpenAI-compatible endpoint — DeepSeek, Qwen, GLM, Kimi, OpenAI, llama.cpp, vLLM, SGLang, or Ollama.</p>
   <p class="badges">
     <a href="https://github.com/trappsquid/tinycmdr">GitHub</a>
     <a href="https://github.com/trappsquid/tinycmdr/releases/latest">Latest release</a>
     <a href="https://github.com/trappsquid/tinycmdr/blob/main/LICENSE">MIT license</a>
   </p>
 
-  <p>tinycmdr runs <strong>on the machine it manages</strong>. You send it a task; it uses real
-     tools (<code>shell</code>, <code>execute_code</code>, <code>edit_file</code>,
-     <code>fetch_url</code>, …), narrates what it is doing, and keeps state in plain files
-     beside itself. It works equally well with frontier cloud reasoning models and small local
+  <p>tinycmdr runs <strong>on the machine it manages</strong>. Named for its footprint: against the
+     15–30K tokens of boilerplate other frameworks prefill on every turn, its CI-ratcheted static
+     prompt stays tiny (~2.3K tokens of system prose, ~7.0K with all 21 core tools, or ~5.1K under
+     <code>tool_disclosure</code> for &lt;=16K slots) with flat tool/skill indexing (~5.7 chars per
+     tool at 80 tools). It works equally well with frontier cloud reasoning models and small local
      servers: static system prompts and Call-1 state stay cache-stable while mid-run deltas
      attach cleanly to the trailing tool result, <code>.env</code> secrets stay scrubbed and isolated from
      child subprocesses, and private overlay/LAN targets pass explicit confirmation and DNS-pinned
